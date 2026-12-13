@@ -1,0 +1,30 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.encore'
+version = '0.1.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Phase 0 needs only JUnit 5. Spring Boot and the rest are added in Phase 1.
+    testImplementation platform('org.junit:junit-bom:5.14.5')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+    }
+}

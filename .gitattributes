@@ -1,0 +1,4 @@
+# gradlew must keep Unix line endings or it fails inside Linux/Docker.
+/gradlew        text eol=lf
+*.bat           text eol=crlf
+*.jar           binary
