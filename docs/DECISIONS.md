@@ -285,6 +285,8 @@ Requirements are referred to by their numbers in `SPEC.md` (FR-n and NFR-n).
 
 **Alternatives considered.** Queuing with backpressure was considered and set aside because a queue is where latency grows. A single global limit was considered and set aside because it would shed pings and reads in arrival order, with no control over which data is lost.
 
+**Consequences.** The priority comes from the sizes of the tier buckets, which are fixed. The read tiers are therefore capped at their limits even when there are no pings and the system has spare capacity. A dynamic scheme, in which all tiers draw from one shared budget and the lower tiers are cut off first as that budget runs low, would use idle capacity for reads. It was set aside for version 1 because fixed buckets are simpler to implement, easier to measure, and behave the same way in every run. If the load tests show reads being rejected while the ping tier has unused tokens, a shared budget is the first change to consider.
+
 ---
 
 ## D-020 · Rate limits exist at the edge and per instance · **Settled**

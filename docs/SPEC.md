@@ -218,7 +218,7 @@ The effect of each of these two measures is reported as a pair of measurements, 
 
 ### NFR-9 — Pre-scaling timeliness
 
-The extra worker capacity that the controller starts is healthy and receiving work at least 10 seconds before the premiere's `startsAt`. The idle capacity-seconds spent waiting are reported as the cost of pre-scaling.
+The extra worker capacity that the controller starts is healthy and ready at least 10 seconds before the premiere's `startsAt`. The idle capacity-seconds spent waiting are reported as the cost of pre-scaling.
 
 ### NFR-10 — Observability
 

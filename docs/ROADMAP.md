@@ -44,7 +44,7 @@ The phases below refer to these tests by number.
 | T-10 | Redis killed under load | During T-4's load, the Redis container is killed for 60 s and then restarted | At least 99% of pings receive 202 during the outage; curve reads keep answering; after recovery, T-3 passes except for the viewer-record loss stated in NFR-7 (FR-11, FR-12) |
 | T-11 | PostgreSQL killed under load | Same as T-10, for PostgreSQL | Pings receive 202; counting continues; after recovery PostgreSQL matches Redis (FR-11) |
 | T-12 | Worker killed mid-backlog | Load is sent with the worker stopped so that a backlog builds; the worker is started and killed with `kill -9` halfway through the backlog, then restarted | The number of re-delivered pings is recorded; T-3 passes afterwards (NFR-6) |
-| T-13 | Pre-scaling | A premiere is registered three minutes ahead with an expected peak rate; the controller is watched | Extra workers are healthy at least 10 s before `startsAt`; idle capacity-seconds are recorded (NFR-9) |
+| T-13 | Pre-scaling | A premiere is registered three minutes ahead with an expected peak rate; the controller is watched | At least 10 s before `startsAt`, every extra worker is healthy and has been assigned partitions, and the consumer group has finished rebalancing; idle capacity-seconds are recorded (NFR-9) |
 | T-14 | Slow Redis | During T-4's load, Toxiproxy adds 500 ms of latency on the Redis path, then 10% packet loss | Pings keep receiving 202; the read path's circuit breaker opens; recovery time is recorded (FR-11) |
 | T-15 | Slow PostgreSQL | Same as T-14, for PostgreSQL | Pings keep receiving 202; the flush backs off and resumes; recovery time is recorded (FR-11) |
 
@@ -172,7 +172,7 @@ The worker in this phase sends one Redis command per credited second and holds n
 
 **Tests.** T-13.
 
-**Exit condition.** T-13 shows extra workers healthy at least 10 seconds before `startsAt`.
+**Exit condition.** T-13 shows that, at least 10 seconds before `startsAt`, every extra worker is healthy and has been assigned partitions, and the consumer group has finished rebalancing.
 
 **Records.** The lead-time arithmetic, the idle capacity-seconds, and the measured startup time.
 
