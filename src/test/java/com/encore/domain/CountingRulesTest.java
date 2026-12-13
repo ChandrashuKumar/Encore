@@ -1,0 +1,204 @@
+package com.encore.domain;
+
+import com.encore.domain.CreditResult.Rule;
+import org.junit.jupiter.api.Test;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
+
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Tests for the counting rules.
+ *
+ * <p>Every test follows the same three steps: build the input (arrange), call
+ * {@code rules.apply(...)} (act), and compare the result with what the rules say should
+ * happen (assert).
+ */
+class CountingRulesTest {
+
+    /** The function under test, with the normal gap range of 8 to 12 seconds. */
+    private final CountingRules rules = new CountingRules(8, 12);
+
+    /** A fixed log time, so the expected records are easy to write. */
+    private static final long LOG_TS = 1_767_206_400_000L;
+
+    /** A ping from viewer "u-1" on video "vid-1" at the given position and sequence. */
+    private static Ping ping(int position, int sequence) {
+        return new Ping("u-1", "vid-1", position, sequence, 0L);
+    }
+
+    /** A viewer record with the given position and sequence, stamped with LOG_TS. */
+    private static ViewerRecord record(int pos, int seq) {
+        return new ViewerRecord(pos, seq, LOG_TS);
+    }
+
+    /** The seconds from {@code from} up to but not including {@code toExclusive}. */
+    private static List<Integer> range(int from, int toExclusive) {
+        return IntStream.range(from, toExclusive).boxed().toList();
+    }
+
+    @Test
+    void r2_firstPingWithNoRecord_creditsNothingAndSavesPosition() {
+        Ping first = ping(10, 1);
+
+        CreditResult result = rules.apply(first, null, LOG_TS);
+
+        assertEquals(Rule.R2, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(record(10, 1), result.newRecord());
+    }
+
+    @Test
+    void r3_normalGapOf10_creditsFromOldPositionUpToButNotIncludingNew() {
+        ViewerRecord previous = record(20, 2);
+
+        CreditResult result = rules.apply(ping(30, 3), previous, LOG_TS);
+
+        assertEquals(Rule.R3, result.rule());
+        assertEquals(range(20, 30), result.seconds());   // 20, 21, ..., 29
+        assertEquals(record(30, 3), result.newRecord());
+    }
+
+    @Test
+    void gapOf8_isTheLowestNormalGap_r3() {
+        CreditResult result = rules.apply(ping(28, 3), record(20, 2), LOG_TS);
+
+        assertEquals(Rule.R3, result.rule());
+        assertEquals(range(20, 28), result.seconds());
+        assertEquals(record(28, 3), result.newRecord());
+    }
+
+    @Test
+    void r1_retryWithSameSequence_isIgnored() {
+        Ping retry = ping(20,2);
+
+        ViewerRecord previous = record(20,2);
+
+        CreditResult result = rules.apply(retry, previous, LOG_TS);
+
+        assertEquals(Rule.R1, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(previous, result.newRecord());
+
+    }
+
+    @Test
+    void r1_lowerSequence_isIgnoredEvenWithANormalGap() {
+        ViewerRecord previous = record(20,7);
+
+        CreditResult result = rules.apply(ping(30,6), previous, LOG_TS);
+
+        assertEquals(Rule.R1, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(previous, result.newRecord());
+
+    }
+
+    @Test
+    void r4_forwardSkip_creditsNothingButSavesNewPosition() {
+        CreditResult result = rules.apply(ping(40,6), record(20,5), LOG_TS);
+
+        ViewerRecord updated = record(40,6);
+
+        assertEquals(Rule.R4, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(updated, result.newRecord());
+
+    }
+
+    @Test
+    void gapOf12_isTheHighestNormalGap_r3() {
+        CreditResult result = rules.apply(ping(32, 3), record(20, 2), LOG_TS);
+
+        assertEquals(Rule.R3, result.rule());
+        assertEquals(range(20, 32), result.seconds());   // 20, 21, ..., 31
+        assertEquals(record(32, 3), result.newRecord());
+    }
+
+    @Test
+    void gapOf7_isJustBelowNormal_r4() {
+        CreditResult result = rules.apply(ping(27, 3), record(20, 2), LOG_TS);
+
+        assertEquals(Rule.R4, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(record(27, 3), result.newRecord());
+    }
+
+    @Test
+    void gapOf13_isJustAboveNormal_r4() {
+        CreditResult result = rules.apply(ping(33, 3), record(20, 2), LOG_TS);
+
+        assertEquals(Rule.R4, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(record(33, 3), result.newRecord());
+    }
+
+    @Test
+    void negativeGap_rewind_r4() {
+        CreditResult result = rules.apply(ping(20, 4), record(30, 3), LOG_TS);
+
+        assertEquals(Rule.R4, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(record(20, 4), result.newRecord());
+    }
+
+    @Test
+    void zeroGap_pause_r4() {
+        ViewerRecord previous = record(40,5);
+        CreditResult result = rules.apply(ping(40,6), previous, LOG_TS);
+
+        assertEquals(Rule.R4, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(record(40,6), result.newRecord());
+
+    }
+
+    @Test
+    void workedExampleFromSpec_everyRowAndTheFinalCurve() {
+        // Plays the worked example from FR-3: one viewer, eight pings, in order. Each ping's
+        // newRecord becomes the "previous" for the next ping, just like in the worker.
+
+        ViewerRecord current = null;
+
+        Map<Integer, Integer> watched = new HashMap<>();
+
+        List<Ping> pings = List.of(
+            ping(10, 1), ping(20, 2), ping(20, 2), ping(30, 3),
+            ping(20, 4), ping(30, 5), ping(300, 6), ping(310, 7)
+        );
+
+        List<Rule> expectedRules = List.of(
+            Rule.R2, Rule.R3, Rule.R1, Rule.R3,
+            Rule.R4, Rule.R3, Rule.R4, Rule.R3
+        );
+
+        for(int i=0;i<pings.size();i++){
+            CreditResult result = rules.apply(pings.get(i), current, LOG_TS);
+
+            assertEquals(expectedRules.get(i), result.rule(), "row " + (i+1));
+
+            for(int s: result.seconds()){
+                watched.merge(s,1,Integer::sum);
+            }
+
+            current = result.newRecord();
+        }
+
+        Map<Integer, Integer> expected = new HashMap<>();
+
+        for(int s: range(10,20)) expected.put(s,1);
+
+        for(int s: range(20,30)) expected.put(s,2);
+
+        for(int s: range(300,310)) expected.put(s,1);
+
+
+        assertEquals(expected, watched);
+
+    }
+}
