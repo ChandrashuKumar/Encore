@@ -210,7 +210,7 @@ Counts survive a restart of every component. The amount of count data that is at
 
 During a premiere, one video receives almost all of the traffic. The system must be able to process that video with several worker threads at the same time, and it must send far fewer commands to the counter store than the number of seconds it credits.
 
-To allow several threads, the pings for a video are spread across several log partitions. Each ping is keyed with the video id together with a number that is derived from the viewer id. A given viewer therefore always lands on the same partition, so that viewer's pings stay in order, while different viewers of the same video are spread across different partitions.
+To allow several threads, the pings for a video are spread across several log partitions. The ingest endpoint assigns each ping to a partition calculated from the video id and the viewer id, so that one video's pings are spread over consecutive partitions and each viewer always lands on the same partition. A given viewer therefore always lands on the same partition, so that viewer's pings stay in order, while different viewers of the same video are spread across different partitions.
 
 To reduce the number of commands sent to the counter store, the worker reads pings in groups, adds up all of the increments for each (video, second) pair in memory, and then sends one command per changed second.
 
@@ -250,7 +250,7 @@ One command starts everything. One command adds or removes worker capacity. Ever
 | Counter expiry for idle videos | 24 h without writes |
 | Log retention | 7 days |
 | Log partitions | 12 |
-| Per-video spread across partitions | 8 |
+| Per-video spread across partitions | 12 |
 | Maximum video length | 21,600 s (6 h) |
 | Pre-scale lead time | 30 s before `startsAt` |
 | Scale-down delay | 180 s after `startsAt` |

@@ -21,7 +21,7 @@ Requirements are referred to by their numbers in `SPEC.md` (FR-n and NFR-n).
 | D-007 | The counting rules live in one pure function |
 | D-008 | Watched seconds are credited as a half-open range with a tolerance of 8 to 12 |
 | D-009 | Version 1 counts watched seconds only |
-| D-010 | The log key is the video id plus a number derived from the viewer id |
+| D-010 | The ingest endpoint assigns each ping to a partition from the video id and the viewer id |
 | D-011 | Redis holds the live counters, one hash per video |
 | D-012 | The worker batches increments and writes each batch in one transaction |
 | D-013 | Viewer records live in Redis |
@@ -153,17 +153,25 @@ Requirements are referred to by their numbers in `SPEC.md` (FR-n and NFR-n).
 
 ---
 
-## D-010 · The log key is the video id plus a number derived from the viewer id · **Settled**
+## D-010 · The ingest endpoint assigns each ping to a partition from the video id and the viewer id · **Settled**
 
-**Context.** Kafka processes each partition with one consumer thread, and messages with the same key always go to the same partition. The counting rules need each viewer's pings to be processed in order. During a premiere, one video carries almost all of the traffic. Supports NFR-8.
+**Context.** Kafka processes each partition with one consumer thread, and the messages in one partition are processed in order. The counting rules need each viewer's pings to be processed in order. During a premiere, one video carries almost all of the traffic. Supports NFR-8.
 
-**Decision.** The key of each message is the video id followed by a number from 0 to 7 computed as a hash of the viewer id modulo 8.
+**Decision.** The ingest endpoint chooses the partition for each ping itself and passes it to Kafka explicitly, with `KafkaTemplate.send(topic, partition, key, value)`. The partition is calculated as:
 
-**Why.** A viewer always produces the same key for the same video, so that viewer's pings always go to one partition and are processed in order by one thread. Different viewers of the same video produce different numbers, so the video's traffic is spread across up to 8 partitions and up to 8 threads can process the premiere video at the same time. The rules compare a viewer only with that same viewer's previous ping, so ordering across different viewers is never needed.
+```
+start     = Math.floorMod(videoId.hashCode(), partitions)
+bucket    = Math.floorMod(viewerId.hashCode(), spread)
+partition = (start + bucket) % partitions
+```
 
-**Alternatives considered.** Keying by video id alone was considered. It keeps every ping for a video in one partition, which is more order than the rules need, and it limits the premiere video to one thread. Keying by viewer id alone was considered. It spreads load evenly but it mixes every video into every partition, which makes per-video operations such as the flush less efficient and gives no way to reason about one video's throughput.
+The spread is 12, equal to the partition count. Each message still carries the key `videoId:bucket`, for debugging only; Kafka does not use it to choose the partition. When the spread switch is turned off, every ping for a video goes to partition `start`, so the video uses one partition.
 
-**Consequences.** The number 8 is a starting value. It bounds the parallelism available to one video and will be revisited if the hot-video measurement shows a single video saturating 8 threads.
+**Why.** A viewer always gets the same bucket for the same video, so that viewer's pings always go to one partition and are processed in order by one thread. A video's buckets map to consecutive partitions starting at `start` and wrapping around after the last partition, so as long as the spread is at most the partition count, every bucket lands on a different partition. With a spread of 12, the premiere video is spread evenly over all 12 partitions and up to 12 threads can process it at the same time. Different videos start at different partitions, so the "off" case still spreads many videos across the topic. The rules compare a viewer only with that same viewer's previous ping, so ordering across different viewers is never needed.
+
+**Alternatives considered.** Keying by video id alone was considered. It keeps every ping for a video in one partition, which is more order than the rules need, and it limits the premiere video to one thread. Keying by viewer id alone was considered. It spreads load evenly but it mixes every video into every partition, which makes per-video operations such as the flush less efficient and gives no way to reason about one video's throughput. Letting Kafka hash a key of the video id plus a viewer-derived number (`videoId:N`) was considered and was the original design. It was set aside because Kafka hashes each key independently, so several of a video's keys collide on the same partition: with 8 keys over 12 partitions, a video lands on only about 6 different partitions on average, and some partitions receive double the load.
+
+**Consequences.** The spread bounds the parallelism available to one video, and it cannot usefully exceed the partition count. The partition count must stay fixed while the system runs, because changing it changes `start` and the wrap-around, which would move viewers to different partitions in the middle of a session and break the per-viewer ordering. The number of consumer threads must be at least the number of partitions for the spread to have any effect: Spring Kafka starts one consumer thread by default, which would read every partition alone, so the listener concurrency is set to 12.
 
 ---
 

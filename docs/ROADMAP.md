@@ -70,7 +70,7 @@ The phases below refer to these tests by number.
 **Goal.** A ping sent to the service shows up in the curve read from the service.
 
 **Builds.**
-- The ingest endpoint with validation, publishing to Kafka with the key from D-010, and the fixed publish timeout from D-022.
+- The ingest endpoint with validation, publishing to Kafka on the partition calculated as in D-010, and the fixed publish timeout from D-022.
 - The Kafka topic with 12 partitions and 7-day retention.
 - The worker as a Kafka consumer with manual offset commit, calling the Phase 0 function for each ping and writing counts and viewer records to Redis.
 - The read endpoint for the curve and the peaks, served from a Caffeine snapshot with a 60-second expiry, built from Redis.
@@ -133,14 +133,14 @@ The worker in this phase sends one Redis command per credited second and holds n
 
 **Builds.**
 - The worker's batch loop: read a batch of pings, apply the rules in order against an in-memory copy of each viewer's record, sum the increments per (video, second), and write the sums and the records to Redis in one pipelined transaction before committing the offset.
-- A configuration switch for the partition key: video id only, or video id with the viewer-derived spread.
+- A configuration switch for the partition spread: on (the explicit formula from D-010) or off (every ping for a video goes to one partition).
 - A configuration switch for batching: one command per credited second, or batched.
 
 **Tests.** T-6, then T-3 after each of its four runs.
 
 **Exit condition.** The T-6 table exists with all four combinations, and T-3 reports zero difference for each.
 
-**Records.** The T-6 table, which is the second table in `README.md`. If a single video saturates the 8-way spread, the spread value is revisited and D-010 is updated.
+**Records.** The T-6 table, which is the second table in `README.md`. If a single video saturates the 12-way spread, the partition count and the spread are revisited together and D-010 is updated.
 
 ---
 

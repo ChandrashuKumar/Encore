@@ -1,0 +1,60 @@
+server:
+  port: 8081                       # HTTP port the app listens on
+
+spring:
+  application:
+    name: encore                   # Name shown in logs and metrics
+  threads:
+    virtual:
+      enabled: true                # Handle each request on a cheap virtual thread
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus # Actuator endpoints reachable over HTTP
+
+encore:
+  rules:
+    gap-min: 8                     # Smallest normal gap between pings, in seconds 
+    gap-max: 12                    # Largest normal gap between pings, in seconds 
+
+  video:
+    max-duration-seconds: 21600    # Highest accepted position, and the duration of unregistered videos (6 h)
+
+  viewer-record:
+    ttl: 1h                        # A viewer record expires this long after its last ping
+
+  curve:
+    idle-ttl: 24h                  # A video's counters expire after this long without writes
+
+  flush:
+    interval: 10s                  # How often counters are copied to PostgreSQL 
+
+  snapshot:
+    ttl: 60s                       # How long a built curve is served before it is rebuilt
+    max-videos: 1000               # Most curves kept in the cache per instance
+
+  kafka:
+    topic: pings                   # Topic that holds every ping
+    partitions: 12                 # Partitions created for the topic
+    retention: 7d                  # How long Kafka keeps pings
+    publish-timeout: 2s            # Longest wait for Kafka's confirmation before answering 503
+    key-spread:
+      enabled: true                # Spread each video over consecutive partitions; false puts a video on one partition
+      buckets: 12                  # How many partitions one video is spread over (at most the partition count)
+
+  worker:
+    batching:
+      enabled: true                # Sum increments per batch; false means one command per second
+    batch-size: 500                # Most pings the worker reads from Kafka at once
+
+  ingest:
+    inflight-permits: 1000         # Most pings waiting on Kafka at once; extra ones get 429
+
+  admission:
+    enabled: true                  # false turns off every rate limit 
+    limits:
+      ping-write: 8000             # Pings allowed per second, per instance
+      curve-read: 1500             # Curve reads allowed per second, per instance
+      peaks-read: 500              # Peaks reads allowed per second, per instance
