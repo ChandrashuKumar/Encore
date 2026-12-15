@@ -273,6 +273,8 @@ The spread is 12, equal to the partition count. Each message still carries the k
 
 **Consequences.** A ping becomes visible to readers within worker lag plus 60 seconds, which is the freshness requirement in NFR-4. The 60-second value is a starting point and will be revisited with the measured read load.
 
+Caching only the array still leaves the cost of turning it into JSON on every request. A 3-hour video has 10,800 values, about 75 KB of JSON, so 2,000 reads per second would produce about 150 MB of JSON per second on the same machine that handles the premiere load, which threatens the 20 ms target in NFR-3 and takes CPU from ingest during T-5. The snapshot therefore also holds the finished response for the default `bucket=1`, as JSON bytes and as gzip-compressed bytes, both built once per refresh. A request returns those bytes directly (the gzip bytes, with `Content-Encoding: gzip`, when the client sends `Accept-Encoding: gzip`), so it only copies an existing byte array. Responses with `bucket=N` other than 1, and the peaks, are computed from the cached array. This is how the read path is built in Phase 1; T-5 measures whether it is enough.
+
 ---
 
 ## D-018 · Counts are exact · **Settled**
