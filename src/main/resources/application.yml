@@ -8,11 +8,48 @@ spring:
     virtual:
       enabled: true                # Handle each request on a cheap virtual thread
 
+  kafka:
+    bootstrap-servers: localhost:9094   # Where Kafka is (the EXTERNAL listener); kafka:9092 inside Docker
+
+    producer:                      # Settings for sending pings (ingest)
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer   # Key is sent as text
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer   # Ping is sent as JSON
+      acks: all                    # Kafka confirms only once the ping is safely stored
+      properties:
+        enable.idempotence: true   # A ping the producer resends internally is stored only once
+        max.block.ms: 2000         # send() waits at most 2 s if Kafka is down, instead of 60 s
+        spring.json.add.type.headers: false   # Send plain JSON, without Java class names attached
+
+    consumer:                      # Settings for reading pings (worker)
+      group-id: encore-worker      # All worker threads share the partitions as one group
+      enable-auto-commit: false    # The worker marks pings as done itself, after Redis is updated
+      auto-offset-reset: earliest  # A new group starts from the first ping in the topic
+      max-poll-records: ${encore.worker.batch-size}   # Most pings read at once (500)
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer   # A broken message is reported, not retried forever
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer   # Turns the JSON back into a Ping
+        spring.json.value.default.type: com.encore.domain.Ping   # The Java type to build from the JSON
+        spring.json.use.type.headers: false   # Ignore class names in messages; always build a Ping
+
+    listener:
+      ack-mode: manual             # The worker's code decides when a ping is marked as done
+      concurrency: 12              # 12 reading threads, one per partition
+
+  data:
+    redis:
+      host: localhost              # Where Redis is; redis (or toxiproxy) inside Docker
+      port: 6379
+      timeout: 50ms                # A Redis call slower than this fails instead of hanging
+
 management:
   endpoints:
     web:
       exposure:
         include: health,prometheus # Actuator endpoints reachable over HTTP
+  health:
+    redis:
+      enabled: false               # Redis being down must not mark the app unhealthy
 
 encore:
   rules:

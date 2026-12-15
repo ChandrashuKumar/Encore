@@ -27,6 +27,10 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     // Field checks on incoming requests, such as @NotNull and @Min.
     implementation 'org.springframework.boot:spring-boot-starter-validation'
+    // Sending and reading Kafka messages, and creating the topic.
+    implementation 'org.springframework.kafka:spring-kafka'
+    // Talking to Redis (the Lettuce client), used through StringRedisTemplate.
+    implementation 'org.springframework.boot:spring-boot-starter-data-redis'
 
     // Lets the IDE autocomplete and check the encore.* keys in application.yml.
     annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
