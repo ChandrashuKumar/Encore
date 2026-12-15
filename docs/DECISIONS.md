@@ -41,6 +41,7 @@ Requirements are referred to by their numbers in `SPEC.md` (FR-n and NFR-n).
 | D-027 | k6 generates load; the single-machine limitation is stated in every result |
 | D-028 | Network faults are injected with Toxiproxy in addition to killing containers |
 | D-029 | Pings carry a session id, and a new session starts a new viewer record |
+| D-030 | Viewer record expiry is a counting rule measured in log time |
 
 ---
 
@@ -210,7 +211,7 @@ The spread is 12, equal to the partition count. Each message still carries the k
 
 **Context.** The worker needs each viewer's last position and sequence on every ping. Supports FR-3.
 
-**Decision.** Each (viewer, video) record is a small Redis hash with a 1-hour expiry that is refreshed on every write.
+**Decision.** Each (viewer, video) record is a small Redis hash. The 1-hour expiry of a record is a counting rule measured in log time (D-030); the Redis expiry of the hash, 24 hours and refreshed on every write, only cleans up records that are no longer used.
 
 **Why.** Kafka reassigns partitions between worker instances whenever instances are added or removed, including during pre-scaling. A record kept only in one instance's memory would be lost at every reassignment, and every active viewer on that partition would fall into rule R2 and lose a stretch. Redis is shared by all worker instances, so whichever instance picks up a partition finds the records already there.
 
@@ -421,3 +422,17 @@ The spread is 12, equal to the partition count. Each message still carries the k
 **Alternatives considered.** Asking the player to send a new `viewerId` for every session was considered. It needs no new field, but `viewerId` identifies the viewer and decides the partition (D-010), so a new value per session would move the viewer to a different partition and would make the id mean two things. Resetting the record when a ping arrives with sequence 1 was considered and set aside because a retried sequence-1 ping from the current session would then wipe the record. Shortening the record's expiry was considered and set aside because it only narrows the window in which the bug happens.
 
 **Consequences.** The ping schema has six fields, the viewer record in Redis gains a session id, and validation rejects a ping without one. If a retried ping from an earlier session arrives after a new session has started, it is treated as R2 and replaces the record, so the next ping of the new session is also treated as R2. This loses at most one stretch and never credits a second twice, so every count produced is still correct.
+
+---
+
+## D-030 · Viewer record expiry is a counting rule measured in log time · **Settled**
+
+**Context.** The viewer record was meant to expire 1 hour after the last ping, and that expiry was left to the Redis TTL, which depends on real time passing. The recount tool (T-3) and the replay test (T-7) process the log much faster than real time and keep their records in memory with no TTL, so they never expire a record. A viewer who pauses for more than an hour and then continues was treated as a first ping (R2) by the live system, and as a normal ping or a skip by the recount. The two then disagreed, and the "difference of zero" and "identical replay" claims (NFR-5, FR-9) could not hold. Supports FR-3, FR-9, and NFR-5.
+
+**Decision.** The expiry is part of the pure counting function. The record already stores `ts`, the log timestamp of the last accepted ping, and the function receives the log timestamp of the current ping. If the current timestamp is more than 1 hour after the stored `ts`, the function treats the record as missing and applies R2. This check is made before the session check and the sequence check. The Redis TTL on the viewer hash stays, but only as cleanup, and is set to 24 hours.
+
+**Why.** Every input to the decision now comes from the log, so the live worker, the recount, and a replay make the same decision for every ping, however fast or slow each of them runs. A record exactly 1 hour old is still valid; the boundary is "more than 1 hour".
+
+**Alternatives considered.** Giving the recount tool a simulated clock that expires records was considered and set aside, because it would put a second copy of the expiry logic outside the pure function, against D-007. Dropping the expiry altogether was considered and set aside, because the 1-hour expiry is a fixed number in `SPEC.md` section 6, and because without it every record would have to be kept for as long as any recount might need it. Setting the Redis TTL to the log retention plus the expiry (about 8 days), so that no worker outage could ever outlast it, was considered; 24 hours was chosen to keep viewer records from occupying Redis memory for a week.
+
+**Consequences.** The Redis TTL must be longer than the record expiry plus the time the worker spends behind the log, because the rule judges by log time while Redis deletes by the clock. With 24 hours, the live counts match a recount exactly as long as the worker is never more than 23 hours behind the log. If an outage lasts longer, Redis can delete a record that the rule would still consider valid; the live system then applies R2 where the recount applies R3 or R4, which under-counts one stretch for that viewer and shows up as a mismatch in T-3. This is stated as a known limit. Viewer records now stay in Redis for up to 24 hours instead of 1 hour, which raises Redis memory use during and after a premiere; this is measured in the Phase 3 and Phase 4 load tests.

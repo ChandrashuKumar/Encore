@@ -28,8 +28,11 @@ public record EncoreProperties(
         Admission admission
 ) {
 
-    /** The normal gap range for rule R3, in seconds, both ends included. */
-    public record Rules(int gapMin, int gapMax) {
+    /**
+     * The normal gap range for rule R3, in seconds, both ends included, and how old a viewer
+     * record may be (in log time) before it counts as missing.
+     */
+    public record Rules(int gapMin, int gapMax, Duration recordExpiry) {
     }
 
     /** The highest accepted position, and the duration of a video that was never registered. */
@@ -37,8 +40,10 @@ public record EncoreProperties(
     }
 
     /**
-     * How long a viewer record lives after its last ping. Named differently from the domain's
-     * {@code ViewerRecord} to avoid confusing the two; the key is still {@code viewer-record}.
+     * How long Redis keeps an unused viewer record before deleting it. This is cleanup only;
+     * the counting rules decide expiry themselves, from log time. Named differently from the
+     * domain's {@code ViewerRecord} to avoid confusing the two; the key is still
+     * {@code viewer-record}.
      */
     public record ViewerRecordSettings(Duration ttl) {
     }

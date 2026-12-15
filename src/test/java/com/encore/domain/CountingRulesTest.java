@@ -3,6 +3,7 @@ package com.encore.domain;
 import com.encore.domain.CreditResult.Rule;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,8 +22,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class CountingRulesTest {
 
+    /** One hour, the viewer record expiry. */
+    private static final Duration EXPIRY = Duration.ofHours(1);
+
     /** The function under test, with the normal gap range of 8 to 12 seconds. */
-    private final CountingRules rules = new CountingRules(8, 12);
+    private final CountingRules rules = new CountingRules(8, 12, EXPIRY);
 
     /** A fixed log time, so the expected records are easy to write. */
     private static final long LOG_TS = 1_767_206_400_000L;
@@ -251,6 +255,40 @@ class CountingRulesTest {
         assertEquals(Rule.R2, next.rule());
         assertTrue(next.seconds().isEmpty());
         assertEquals(record("s-2", 30, 3), next.newRecord());
+    }
+
+    @Test
+    void recordExactlyOneHourOld_isStillValid_r3() {
+        // The record was written at LOG_TS; this ping enters the log exactly 1 hour later.
+        long oneHourLater = LOG_TS + EXPIRY.toMillis();
+
+        CreditResult result = rules.apply(ping(30, 3), record(20, 2), oneHourLater);
+
+        assertEquals(Rule.R3, result.rule());
+        assertEquals(range(20, 30), result.seconds());
+        assertEquals(new ViewerRecord(SESSION, 30, 3, oneHourLater), result.newRecord());
+    }
+
+    @Test
+    void recordJustOverOneHourOld_isExpired_r2() {
+        long justOver = LOG_TS + EXPIRY.toMillis() + 1;
+
+        CreditResult result = rules.apply(ping(30, 3), record(20, 2), justOver);
+
+        assertEquals(Rule.R2, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(new ViewerRecord(SESSION, 30, 3, justOver), result.newRecord());
+    }
+
+    @Test
+    void retryArrivingAfterExpiry_isR2_andNeverCredits() {
+        // A retry with the same sequence, but stored in the log more than an hour later.
+        long late = LOG_TS + EXPIRY.toMillis() + 1;
+
+        CreditResult result = rules.apply(ping(20, 2), record(20, 2), late);
+
+        assertEquals(Rule.R2, result.rule());
+        assertTrue(result.seconds().isEmpty());
     }
 
     @Test

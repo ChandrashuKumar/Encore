@@ -72,14 +72,14 @@ A player that follows the contract gets correct counts. If a player sends fewer 
 
 ### FR-3 — Counting rules
 
-Counting runs in a worker that reads pings from the log. For each (viewer, video) pair, the worker keeps a record of the session, the last position, and the last sequence it saw, and the time of the last ping. The record expires 1 hour after the last ping.
+Counting runs in a worker that reads pings from the log. For each (viewer, video) pair, the worker keeps a record of the session, the last position, and the last sequence it saw, and the time at which the last ping entered the log. A record whose last ping entered the log more than 1 hour before the current ping is treated as if it did not exist. Expiry is measured with the log's timestamps, not the clock, so a recount or a replay of the log makes exactly the same decision as the live system.
 
 On each ping, the worker computes `gap = position − lastPosition`, and then exactly one of these rules applies. R2 is checked first, then R1; R3 and R4 apply only to a newer ping of the same session:
 
 | Rule | Condition | Action |
 |---|---|---|
 | R1 | The ping belongs to the record's session, and `sequence` is less than or equal to the last sequence seen | Ignore the ping. It is a retry or a re-delivery. |
-| R2 | No record exists for this viewer and video, or the record belongs to a different session | Count nothing. Save the session, the position, and the sequence. |
+| R2 | No record exists for this viewer and video, the record has expired, or the record belongs to a different session | Count nothing. Save the session, the position, and the sequence. |
 | R3 | `gap` is between 8 and 12, inclusive | Add 1 to `watched` for every second from `lastPosition` up to, but not including, `position`. Save the position and the sequence. |
 | R4 | Any other gap (above 12, negative, or zero) | Count nothing. Save the position and the sequence. |
 
@@ -89,6 +89,7 @@ The rules produce the following behaviour:
 - A forward skip leaves the skipped seconds uncounted.
 - A rewind ping credits nothing at the moment it arrives. The next normal ping after it credits the seconds from the rewound position onward, so a stretch that is watched a second time is counted a second time. This is the complete mechanism for replays.
 - A pause credits nothing.
+- A viewer who pauses for more than an hour and then continues starts again with R2, exactly as on a first ping.
 - A new session, such as a viewer who closes the player and opens the same video again, starts with R2. Its sequence numbers are never compared with the previous session's, so it is counted from its second ping onward.
 - A retried ping from an earlier session that arrives after a new session has started is treated as R2, and so is the next ping of the new session. This loses at most one stretch and never credits a second twice.
 - A retried ping, and a ping that the log delivers a second time after a worker crash, have no effect, because R1 ignores them. This depends on the viewer record and the counts being written in one atomic step, so that after a crash either both are updated or neither is.
@@ -247,7 +248,7 @@ One command starts everything. One command adds or removes worker capacity. Ever
 |---|---|
 | Ping interval | 10 s of playback |
 | Normal gap range (R3) | 8–12 s |
-| Viewer record expiry | 1 h after the last ping |
+| Viewer record expiry | 1 h of log time after the last ping |
 | Durable-write interval | 10 s |
 | Snapshot refresh interval | 60 s |
 | Counter expiry for idle videos | 24 h without writes |

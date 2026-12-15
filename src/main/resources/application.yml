@@ -54,13 +54,14 @@ management:
 encore:
   rules:
     gap-min: 8                     # Smallest normal gap between pings, in seconds 
-    gap-max: 12                    # Largest normal gap between pings, in seconds 
+    gap-max: 12                    # Largest normal gap between pings, in seconds
+    record-expiry: 1h              # A viewer record older than this (in log time) counts as missing
 
   video:
     max-duration-seconds: 21600    # Highest accepted position, and the duration of unregistered videos (6 h)
 
   viewer-record:
-    ttl: 1h                        # A viewer record expires this long after its last ping
+    ttl: 24h                       # Redis deletes an unused viewer record after this; cleanup only
 
   curve:
     idle-ttl: 24h                  # A video's counters expire after this long without writes

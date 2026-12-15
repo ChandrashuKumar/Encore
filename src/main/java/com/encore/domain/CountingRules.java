@@ -1,5 +1,6 @@
 package com.encore.domain;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,13 +15,18 @@ public class CountingRules {
     /** The largest gap, in seconds, that still counts as normal viewing. */
     private final int gapMax;
 
+    /** How old a record may be, in milliseconds of log time, before it counts as missing. */
+    private final long recordExpiryMillis;
+
     /**
-     * @param gapMin the smallest normal gap, inclusive.
-     * @param gapMax the largest normal gap, inclusive.
+     * @param gapMin       the smallest normal gap, inclusive.
+     * @param gapMax       the largest normal gap, inclusive.
+     * @param recordExpiry how long after its last ping a record still counts, in log time.
      */
-    public CountingRules(int gapMin, int gapMax) {
+    public CountingRules(int gapMin, int gapMax, Duration recordExpiry) {
         this.gapMin = gapMin;
         this.gapMax = gapMax;
+        this.recordExpiryMillis = recordExpiry.toMillis();
     }
 
     /**
@@ -36,9 +42,14 @@ public class CountingRules {
 
         ViewerRecord updated = new ViewerRecord(ping.sessionId(), ping.position(), ping.sequence(), logTimestamp);
 
-        // A ping from a different session starts over (R2). This must come before the R1 check:
-        // a new session restarts its sequence at 1, which must not be compared with the old one.
-        if(previous==null || !ping.sessionId().equals(previous.sessionId())){
+        // A record whose last ping entered the log more than the expiry before this one counts
+        // as missing. Log time, not the clock, so a recount of the log decides the same way.
+        boolean expired = previous != null && logTimestamp - previous.ts() > recordExpiryMillis;
+
+        // A missing or expired record, or a ping from a different session, starts over (R2).
+        // This must come before the R1 check: a new session restarts its sequence at 1, which
+        // must not be compared with the old one.
+        if(previous==null || expired || !ping.sessionId().equals(previous.sessionId())){
             return new CreditResult(CreditResult.Rule.R2, List.of(), updated);
         }
 
