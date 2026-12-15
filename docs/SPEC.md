@@ -52,6 +52,7 @@ Encore accepts a ping with the following fields:
 | Field | Type | Meaning |
 |---|---|---|
 | `viewerId` | string | The viewer, or the viewing session |
+| `sessionId` | string | The playback session; the player generates a new one each time playback starts |
 | `videoId` | string | The video |
 | `position` | integer | The playback position, in whole seconds |
 | `sequence` | integer | Starts at 1 for each session and increases by 1 on every ping that is sent |
@@ -64,21 +65,21 @@ The ingest endpoint validates the ping, publishes it to a durable log, and respo
 The player must follow three rules:
 
 1. It sends a ping each time 10 more seconds of the video have been played. The interval is counted in video time, so while the video is paused no ping is sent, and at any playback speed two consecutive pings are always 10 video-seconds apart.
-2. It increases `sequence` by 1 on every ping. If a ping is retried because the response was lost, the retry carries the same `sequence` as the original.
+2. Each time playback starts, it generates a new `sessionId` and starts `sequence` at 1. Within a session, it increases `sequence` by 1 on every ping. If a ping is retried because the response was lost, the retry carries the same `sessionId` and `sequence` as the original.
 3. The ping is the only message the player sends. Encore detects seeks, pauses, and replays from the positions in the pings.
 
 A player that follows the contract gets correct counts. If a player sends fewer pings than the contract asks for, the only effect is that some watched seconds go uncounted; every count that is produced is still correct.
 
 ### FR-3 — Counting rules
 
-Counting runs in a worker that reads pings from the log. For each (viewer, video) pair, the worker keeps a record of the last position it saw, the last sequence it saw, and the time of the last ping. The record expires 1 hour after the last ping.
+Counting runs in a worker that reads pings from the log. For each (viewer, video) pair, the worker keeps a record of the session, the last position, and the last sequence it saw, and the time of the last ping. The record expires 1 hour after the last ping.
 
-On each ping, the worker computes `gap = position − lastPosition`, and then exactly one of these rules applies:
+On each ping, the worker computes `gap = position − lastPosition`, and then exactly one of these rules applies. R2 is checked first, then R1; R3 and R4 apply only to a newer ping of the same session:
 
 | Rule | Condition | Action |
 |---|---|---|
-| R1 | `sequence` is less than or equal to the last sequence seen | Ignore the ping. It is a retry or a re-delivery. |
-| R2 | No record exists for this viewer and video | Count nothing. Save the position and the sequence. |
+| R1 | The ping belongs to the record's session, and `sequence` is less than or equal to the last sequence seen | Ignore the ping. It is a retry or a re-delivery. |
+| R2 | No record exists for this viewer and video, or the record belongs to a different session | Count nothing. Save the session, the position, and the sequence. |
 | R3 | `gap` is between 8 and 12, inclusive | Add 1 to `watched` for every second from `lastPosition` up to, but not including, `position`. Save the position and the sequence. |
 | R4 | Any other gap (above 12, negative, or zero) | Count nothing. Save the position and the sequence. |
 
@@ -88,6 +89,8 @@ The rules produce the following behaviour:
 - A forward skip leaves the skipped seconds uncounted.
 - A rewind ping credits nothing at the moment it arrives. The next normal ping after it credits the seconds from the rewound position onward, so a stretch that is watched a second time is counted a second time. This is the complete mechanism for replays.
 - A pause credits nothing.
+- A new session, such as a viewer who closes the player and opens the same video again, starts with R2. Its sequence numbers are never compared with the previous session's, so it is counted from its second ping onward.
+- A retried ping from an earlier session that arrives after a new session has started is treated as R2, and so is the next ping of the new session. This loses at most one stretch and never credits a second twice.
 - A retried ping, and a ping that the log delivers a second time after a worker crash, have no effect, because R1 ignores them. This depends on the viewer record and the counts being written in one atomic step, so that after a crash either both are updated or neither is.
 - The range of 8 to 12 allows for player timers that fire slightly early or slightly late.
 

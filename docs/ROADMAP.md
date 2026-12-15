@@ -57,7 +57,7 @@ The phases below refer to these tests by number.
 **Builds.**
 - The `Ping` and `ViewerRecord` types.
 - One pure function that takes a ping and the viewer's record (or no record) and returns the list of seconds to credit and the new record.
-- A unit test for each rule R1 to R4, a test for each row of the worked example in FR-3, and tests for the edge cases: a gap of exactly 8, exactly 12, 7, and 13; a negative gap; a zero gap; a retried sequence; a sequence lower than the stored one; a first ping with no record.
+- A unit test for each rule R1 to R4, a test for each row of the worked example in FR-3, and tests for the edge cases: a gap of exactly 8, exactly 12, 7, and 13; a negative gap; a zero gap; a retried sequence; a sequence lower than the stored one; a first ping with no record; a new session with a sequence lower than the stored one; a late retry from an earlier session.
 
 **Exit condition.** Every test passes, and the function has no dependency on any I/O library.
 

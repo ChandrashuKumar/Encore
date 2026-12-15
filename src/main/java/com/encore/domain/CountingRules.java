@@ -34,9 +34,11 @@ public class CountingRules {
      */
     public CreditResult apply(Ping ping, ViewerRecord previous, long logTimestamp) {
 
-        ViewerRecord updated = new ViewerRecord(ping.position(), ping.sequence(), logTimestamp);
+        ViewerRecord updated = new ViewerRecord(ping.sessionId(), ping.position(), ping.sequence(), logTimestamp);
 
-        if(previous==null){
+        // A ping from a different session starts over (R2). This must come before the R1 check:
+        // a new session restarts its sequence at 1, which must not be compared with the old one.
+        if(previous==null || !ping.sessionId().equals(previous.sessionId())){
             return new CreditResult(CreditResult.Rule.R2, List.of(), updated);
         }
 

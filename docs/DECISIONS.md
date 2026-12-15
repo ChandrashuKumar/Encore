@@ -40,6 +40,7 @@ Requirements are referred to by their numbers in `SPEC.md` (FR-n and NFR-n).
 | D-026 | Java and Spring Boot with virtual threads |
 | D-027 | k6 generates load; the single-machine limitation is stated in every result |
 | D-028 | Network faults are injected with Toxiproxy in addition to killing containers |
+| D-029 | Pings carry a session id, and a new session starts a new viewer record |
 
 ---
 
@@ -114,6 +115,8 @@ Requirements are referred to by their numbers in `SPEC.md` (FR-n and NFR-n).
 **Why.** One integer comparison handles retries, re-deliveries, and reordering without the worker needing to know which of the three happened. Any ping that is ignored can only cause under-counting of at most one stretch; it can never cause a second credit. The viewer record and the counters are written in one atomic step, so a re-delivered batch finds the stored sequence already advanced and is ignored in full.
 
 **Alternatives considered.** Deduplicating by position was considered and set aside because a genuine rewind to a position seen before would be discarded as a duplicate. Kafka's exactly-once transactions were considered and set aside because they add coordination cost on every message and still leave client retries unhandled. A table of seen message ids was considered and set aside because the sequence number gives the same protection with a single stored integer per viewer.
+
+**Consequences.** The sequence restarts at 1 in every playback session, while the viewer record lives for an hour, so the comparison is only meaningful within one session. D-029 adds a session id to every ping so that a new session is never compared with the previous session's sequence.
 
 ---
 
@@ -404,3 +407,17 @@ The spread is 12, equal to the partition count. Each message still carries the k
 **Why.** A slow Redis is the case that exercises the timeouts, the circuit breaker on the read path, and the semaphore sizing. A dead Redis exercises none of those, because every call fails immediately.
 
 **Consequences.** Each drill records recovery time, the share of pings accepted during the fault, and whether reads kept being served.
+
+---
+
+## D-029 · Pings carry a session id, and a new session starts a new viewer record · **Settled**
+
+**Context.** The sequence number restarts at 1 in every playback session (D-006), but the viewer record is kept per (viewer, video) and lives for an hour (D-013). A viewer who stops at sequence 57 and opens the same video again five minutes later sends sequence 1, 2, 3, and so on. Rule R1 sees each of them as less than or equal to the stored 57 and ignores it, so the next 57 pings, about 9.5 minutes of watching, are not counted. Load tests hit the same problem: a second k6 run within an hour that reuses viewer ids would be almost entirely ignored. Supports FR-2, FR-3, and NFR-6.
+
+**Decision.** Every ping carries a `sessionId`, which the player generates each time playback starts, and the viewer record stores the session id of the last accepted ping. If a ping's session id differs from the stored one, rule R2 applies: nothing is credited, and the record is replaced with the new session, position, and sequence. The sequence comparison of R1 is made only between pings of the same session. The session check is made before the sequence check.
+
+**Why.** The sequence number only has meaning within the session that produced it, so comparing sequences across sessions is the source of the bug. Starting a new session with R2 is the same treatment a viewer gets on their very first ping: the first ping of a session credits nothing, and counting starts from the second. Retries and re-deliveries carry the original session id, so R1 still ignores them exactly as before.
+
+**Alternatives considered.** Asking the player to send a new `viewerId` for every session was considered. It needs no new field, but `viewerId` identifies the viewer and decides the partition (D-010), so a new value per session would move the viewer to a different partition and would make the id mean two things. Resetting the record when a ping arrives with sequence 1 was considered and set aside because a retried sequence-1 ping from the current session would then wipe the record. Shortening the record's expiry was considered and set aside because it only narrows the window in which the bug happens.
+
+**Consequences.** The ping schema has six fields, the viewer record in Redis gains a session id, and validation rejects a ping without one. If a retried ping from an earlier session arrives after a new session has started, it is treated as R2 and replaces the record, so the next ping of the new session is also treated as R2. This loses at most one stretch and never credits a second twice, so every count produced is still correct.

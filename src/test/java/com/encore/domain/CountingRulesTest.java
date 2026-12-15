@@ -27,14 +27,27 @@ class CountingRulesTest {
     /** A fixed log time, so the expected records are easy to write. */
     private static final long LOG_TS = 1_767_206_400_000L;
 
-    /** A ping from viewer "u-1" on video "vid-1" at the given position and sequence. */
+    /** The session used by every test that does not care about sessions. */
+    private static final String SESSION = "s-1";
+
+    /** A ping from viewer "u-1" on video "vid-1", in session SESSION. */
     private static Ping ping(int position, int sequence) {
-        return new Ping("u-1", "vid-1", position, sequence, 0L);
+        return ping(SESSION, position, sequence);
     }
 
-    /** A viewer record with the given position and sequence, stamped with LOG_TS. */
+    /** A ping from viewer "u-1" on video "vid-1", in the given session. */
+    private static Ping ping(String session, int position, int sequence) {
+        return new Ping("u-1", session, "vid-1", position, sequence, 0L);
+    }
+
+    /** A viewer record in session SESSION, stamped with LOG_TS. */
     private static ViewerRecord record(int pos, int seq) {
-        return new ViewerRecord(pos, seq, LOG_TS);
+        return record(SESSION, pos, seq);
+    }
+
+    /** A viewer record in the given session, stamped with LOG_TS. */
+    private static ViewerRecord record(String session, int pos, int seq) {
+        return new ViewerRecord(session, pos, seq, LOG_TS);
     }
 
     /** The seconds from {@code from} up to but not including {@code toExclusive}. */
@@ -200,5 +213,80 @@ class CountingRulesTest {
 
         assertEquals(expected, watched);
 
+    }
+
+    @Test
+    void newSession_withLowerSequence_isR2_notIgnored() {
+        // The viewer closed the app at sequence 57, then reopened the same video.
+        ViewerRecord previous = record("s-1", 570, 57);
+
+        CreditResult result = rules.apply(ping("s-2", 10, 1), previous, LOG_TS);
+
+        assertEquals(Rule.R2, result.rule());
+        assertTrue(result.seconds().isEmpty());
+        assertEquals(record("s-2", 10, 1), result.newRecord());
+    }
+
+    @Test
+    void newSession_secondPing_isCredited() {
+        CreditResult result = rules.apply(ping("s-2", 20, 2), record("s-2", 10, 1), LOG_TS);
+
+        assertEquals(Rule.R3, result.rule());
+        assertEquals(range(10, 20), result.seconds());
+        assertEquals(record("s-2", 20, 2), result.newRecord());
+    }
+
+    @Test
+    void lateRetryFromOldSession_isR2_andNeverCredits() {
+        // A retry from session s-1 arrives after session s-2 has started.
+        CreditResult late = rules.apply(ping("s-1", 580, 58), record("s-2", 20, 2), LOG_TS);
+
+        assertEquals(Rule.R2, late.rule());
+        assertTrue(late.seconds().isEmpty());
+
+        // The next s-2 ping is compared with the old-session record, so it also starts over.
+        // This loses one stretch, but nothing is ever counted twice.
+        CreditResult next = rules.apply(ping("s-2", 30, 3), late.newRecord(), LOG_TS);
+
+        assertEquals(Rule.R2, next.rule());
+        assertTrue(next.seconds().isEmpty());
+        assertEquals(record("s-2", 30, 3), next.newRecord());
+    }
+
+    @Test
+    void twoSessionsOfTheSameVideo_bothAreCounted() {
+        // Session s-1 watches 10 to 30, the viewer reopens the video, and session s-2 watches
+        // 10 to 30 again. Without session ids, every s-2 ping would be ignored by R1.
+        ViewerRecord current = null;
+
+        Map<Integer, Integer> watched = new HashMap<>();
+
+        List<Ping> pings = List.of(
+            ping("s-1", 10, 1), ping("s-1", 20, 2), ping("s-1", 30, 3),
+            ping("s-2", 10, 1), ping("s-2", 20, 2), ping("s-2", 30, 3)
+        );
+
+        List<Rule> expectedRules = List.of(
+            Rule.R2, Rule.R3, Rule.R3,
+            Rule.R2, Rule.R3, Rule.R3
+        );
+
+        for(int i=0;i<pings.size();i++){
+            CreditResult result = rules.apply(pings.get(i), current, LOG_TS);
+
+            assertEquals(expectedRules.get(i), result.rule(), "ping " + (i+1));
+
+            for(int s: result.seconds()){
+                watched.merge(s,1,Integer::sum);
+            }
+
+            current = result.newRecord();
+        }
+
+        Map<Integer, Integer> expected = new HashMap<>();
+
+        for(int s: range(10,30)) expected.put(s,2);
+
+        assertEquals(expected, watched);
     }
 }
