@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Writes the ping counts. Each video's curve is a hash at {@code curve:<videoId>}, with the second as
+ * Reads and writes the ping counts. Each video's curve is a hash at {@code curve:<videoId>}, with the second as
  * the field and the watched count as the value.
  *
  * <p>One ping's increments and its viewer record are written in one Redis transaction, so after
@@ -39,6 +39,27 @@ public class RedisCurveStore {
     /** The Redis key of one video's curve. */
     public static String curveKey(String videoId) {
         return "curve:" + videoId;
+    }
+
+    /**
+     * Reads a video's whole curve.
+     *
+     * @param duration the length of the video, in seconds
+     * @return one count per second, {@code duration} numbers long; all zeros for an unknown video
+     */
+    public int[] readCurve(String videoId, int duration) {
+        Map<Object, Object> fields = redis.opsForHash().entries(curveKey(videoId));
+
+        // Seconds nobody watched are missing from Redis, and a new array is already all zeros.
+        int[] watched = new int[duration];
+        for (Map.Entry<Object, Object> entry : fields.entrySet()) {
+            int second = Integer.parseInt((String) entry.getKey());
+            int count = Integer.parseInt((String) entry.getValue());
+            if (second < duration) {
+                watched[second] = count;
+            }
+        }
+        return watched;
     }
 
     /**

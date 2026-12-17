@@ -6,9 +6,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -43,6 +46,24 @@ public class ValidationExceptionHandler {
         // e.getMessage() holds parser internals, so it is not sent to the client.
         return ResponseEntity.badRequest().body(ErrorResponse.validationFailed(
                 Map.of("body", "must be valid JSON with the expected field types")));
+    }
+
+    /** A value in the address failed its check, such as {@code ?bucket=0} with {@code @Min(1)}. */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidParameters(HandlerMethodValidationException e) {
+        Map<String, String> details = new LinkedHashMap<>();
+        for (ParameterValidationResult result : e.getParameterValidationResults()) {
+            details.put(result.getMethodParameter().getParameterName(),
+                    result.getResolvableErrors().get(0).getDefaultMessage());
+        }
+        return ResponseEntity.badRequest().body(ErrorResponse.validationFailed(details));
+    }
+
+    /** A value in the address is not a number, such as {@code ?n=abc}. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleWrongParameterType(MethodArgumentTypeMismatchException e) {
+        return ResponseEntity.badRequest().body(ErrorResponse.validationFailed(
+                Map.of(e.getName(), "must be a whole number")));
     }
 
     /** Kafka did not confirm the ping in time, or refused it. Not logged: it can happen for every ping. */
