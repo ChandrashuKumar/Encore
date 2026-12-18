@@ -44,6 +44,11 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// A fixed name, so the Dockerfile can copy the jar without knowing the version.
+tasks.named('bootJar') {
+    archiveFileName = 'encore.jar'
+}
+
 tasks.named('test') {
     useJUnitPlatform()
     testLogging {

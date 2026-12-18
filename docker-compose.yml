@@ -63,6 +63,28 @@ services:
    mem_limit: 768m
 
 
+
+  app:
+   build: .
+
+   # Temporary: removed in Phase 3, when nginx becomes the only way in.
+   ports:
+    - "8081:8081"
+
+   # Inside Docker, Kafka and Redis are reached by service name. 9092 is Kafka's port for containers.
+   environment:
+    SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    SPRING_DATA_REDIS_HOST: redis
+
+   depends_on:
+    kafka:
+     condition: service_healthy
+    redis:
+     condition: service_healthy
+
+   mem_limit: 1g
+
+
 volumes:
  kafka-data:
  redis-data:

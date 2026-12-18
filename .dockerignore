@@ -1,0 +1,4 @@
+# The image only needs the built jar. Everything else is left out, so Docker does not copy
+# the whole project (including .git and build caches) every time it builds the image.
+*
+!build/libs/encore.jar
