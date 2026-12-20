@@ -42,6 +42,13 @@ spring:
       port: 6379
       timeout: 50ms                # A Redis call slower than this fails instead of hanging
 
+  datasource:
+    url: jdbc:postgresql://localhost:5433/encore   # PostgreSQL on this machine's port 5433; postgres:5432 inside Docker
+    username: encore
+    password: encore
+    hikari:
+      maximum-pool-size: 10        # Most PostgreSQL connections the app keeps open at once
+
 management:
   endpoints:
     web:
@@ -50,6 +57,8 @@ management:
   health:
     redis:
       enabled: false               # Redis being down must not mark the app unhealthy
+    db:
+      enabled: false               # PostgreSQL being down must not mark the app unhealthy (FR-11)
 
 encore:
   rules:

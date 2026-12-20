@@ -33,6 +33,14 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-redis'
     // Keeps built curves in the app's own memory for 60 seconds.
     implementation 'com.github.ben-manes.caffeine:caffeine'
+    // Talking to PostgreSQL with plain SQL (JdbcClient), and the Hikari connection pool.
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    // Runs each SQL file in db/migration once, in order, when the app starts.
+    implementation 'org.flywaydb:flyway-core'
+    // Flyway's PostgreSQL support, which is a separate library since Flyway 10.
+    implementation 'org.flywaydb:flyway-database-postgresql'
+    // The PostgreSQL driver. Only needed while the app runs, not to compile it.
+    runtimeOnly 'org.postgresql:postgresql'
     // Publishes every metric at /actuator/prometheus, in the text format Prometheus reads.
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 

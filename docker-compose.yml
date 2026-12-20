@@ -63,6 +63,30 @@ services:
    mem_limit: 768m
 
 
+  postgres:
+   image: postgres:16.16
+
+   # Read on the first start only, to create the database and its login.
+   environment:
+    POSTGRES_DB: encore
+    POSTGRES_USER: encore
+    POSTGRES_PASSWORD: encore
+
+   # Temporary, for bootRun and database tools on this machine: removed in Phase 3.
+   ports:
+    - "5433:5432"
+
+   volumes:
+    - postgres-data:/var/lib/postgresql/data
+
+   healthcheck:
+    test: ["CMD", "pg_isready", "-U", "encore", "-d", "encore"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+   mem_limit: 512m
+
 
   app:
    build: .
@@ -71,15 +95,19 @@ services:
    ports:
     - "8081:8081"
 
-   # Inside Docker, Kafka and Redis are reached by service name. 9092 is Kafka's port for containers.
+   # Inside Docker, the other services are reached by service name and their container ports.
    environment:
     SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     SPRING_DATA_REDIS_HOST: redis
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/encore
 
+   # Start order only. Once running, the app keeps working if Redis or PostgreSQL is lost (FR-11).
    depends_on:
     kafka:
      condition: service_healthy
     redis:
+     condition: service_healthy
+    postgres:
      condition: service_healthy
 
    mem_limit: 1g
@@ -88,3 +116,4 @@ services:
 volumes:
  kafka-data:
  redis-data:
+ postgres-data:
