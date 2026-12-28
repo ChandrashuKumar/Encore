@@ -18,7 +18,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Each run:
  * <ol>
- *   <li>reads the counts and the positions from Redis at the same instant ({@link RedisFlushReader#read});</li>
+ *   <li>loads every changed video that has no {@code loaded:} marker: adds the video's counts from
+ *       PostgreSQL to the video's curve in Redis ({@link RedisCurveStore#loadCurve}, D-015);</li>
+ *   <li>reads the counts and the positions from Redis at the same instant ({@link RedisFlushReader#read}).
+ *       If a changed video still has no marker, the run copies nothing;</li>
  *   <li>writes both to PostgreSQL in one transaction ({@link PostgresCurveStore},
  *       {@link PostgresCheckpointStore});</li>
  *   <li>after the transaction has committed, deletes {@code dirty:copying}
@@ -36,6 +39,7 @@ public class FlushJob {
     private static final Logger log = LoggerFactory.getLogger(FlushJob.class);
 
     private final RedisFlushReader reader;
+    private final RedisCurveStore redisCurves;
     private final PostgresCurveStore curveStore;
     private final PostgresCheckpointStore checkpointStore;
     private final TransactionTemplate transactions;
@@ -56,10 +60,11 @@ public class FlushJob {
      *                     Boot creates it automatically, because spring-boot-starter-jdbc is present.
      * @param registry     where metrics are registered, so that /actuator/prometheus shows them
      */
-    public FlushJob(RedisFlushReader reader, PostgresCurveStore curveStore,
+    public FlushJob(RedisFlushReader reader, RedisCurveStore redisCurves, PostgresCurveStore curveStore,
                     PostgresCheckpointStore checkpointStore, TransactionTemplate transactions,
                     MeterRegistry registry) {
         this.reader = reader;
+        this.redisCurves = redisCurves;
         this.curveStore = curveStore;
         this.checkpointStore = checkpointStore;
         this.transactions = transactions;
@@ -80,8 +85,26 @@ public class FlushJob {
         long startNanos = System.nanoTime();
 
         try {
+            // Load every changed video without a marker: add the video's counts from PostgreSQL to
+            // the video's curve in Redis. The loads are outside the PostgreSQL transaction below,
+            // because the loads only read PostgreSQL, and the loads in Redis stay correct even if the
+            // rest of this run fails. A new video gets a marker with no counts added.
+            for (String videoId : reader.unloadedChangedVideos()) {
+                if (redisCurves.loadCurve(videoId, curveStore.readCurve(videoId))) {
+                    log.info("Loaded {} from PostgreSQL", videoId);
+                }
+            }
+
             // One read: the counts and the positions come from the same instant.
             FlushSnapshot snapshot = reader.read();
+
+            // null: a video got the video's first credit after the loads above, so the video has no
+            // marker yet. The script changed nothing; the next run loads the video and copies.
+            // The metrics below are not recorded, because this run copied nothing.
+            if (snapshot == null) {
+                log.info("A changed video is not loaded yet; copying on the next run");
+                return;
+            }
 
             // Both writes commit together, or neither does.
             transactions.executeWithoutResult(status -> {

@@ -260,7 +260,7 @@ For the read in step 2: reading with separate Redis commands was set aside becau
 
 **Context.** If Redis loses its data, every increment since the last flush is gone from the live counters, while the log still holds every ping. Supports FR-12.
 
-**Decision.** When the worker starts and finds Redis empty, it loads each video's counters from PostgreSQL on first touch, reads the checkpoint table, and resets each partition's Kafka position to the recorded offset plus 1, because the recorded offset is the last ping already included in PostgreSQL (D-014). It then re-processes every ping from there onward.
+**Decision.** Every changed video whose Redis counts are not known to be complete (it has no `loaded:{videoId}` marker) gets its counts from PostgreSQL added to Redis by `FlushJob` before it is copied; the worker itself never reads PostgreSQL, so counting continues while PostgreSQL is down (FR-11). When the worker starts and finds Redis empty, it reads the checkpoint table, and resets each partition's Kafka position to the recorded offset plus 1, because the recorded offset is the last ping already included in PostgreSQL (D-014). It then re-processes every ping from there onward.
 
 **Why.** Every ping after the checkpoint had its effect only in Redis, which is now gone, so re-processing those pings adds each effect exactly once. Every ping before the checkpoint is already reflected in PostgreSQL. The result converges to the exact log with no operator judgement involved.
 

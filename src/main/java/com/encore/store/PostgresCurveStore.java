@@ -4,11 +4,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Writes the counts of each video into the PostgreSQL table {@code curve}, one row per
+ * Reads and writes the counts of each video in the PostgreSQL table {@code curve}, one row per
  * (video, second) (D-014).
  *
  * <p>This class does not start or end a transaction itself. {@link FlushJob} calls it inside its own
@@ -28,6 +29,29 @@ public class PostgresCurveStore {
      */
     public PostgresCurveStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /**
+     * Reads a video's counts from the {@code curve} table.
+     *
+     * @return second to watched count, for every second of the video that has a row in the table;
+     *         an empty map when the video has no rows in the table
+     */
+    public Map<Integer, Long> readCurve(String videoId) {
+        // The primary key (video_id, second) works as an index, so PostgreSQL reads only the rows
+        // whose video_id equals the given videoId.
+        String sql = "select second, watched from curve where video_id = ?";
+
+        // The row mapper turns each row into one pair of second and watched count.
+        List<Map.Entry<Integer, Long>> rows = jdbc.query(sql,
+                (rs, rowNum) -> Map.entry(rs.getInt("second"), rs.getLong("watched")),
+                videoId);
+
+        Map<Integer, Long> counts = new HashMap<>();
+        for (Map.Entry<Integer, Long> row : rows) {
+            counts.put(row.getKey(), row.getValue());
+        }
+        return counts;
     }
 
     /**
