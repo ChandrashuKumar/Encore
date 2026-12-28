@@ -69,9 +69,12 @@ public class PingWorker {
         ViewerRecord previous = viewers.find(ping.videoId(), ping.viewerId());
         CreditResult result = rules.apply(ping, previous, logTimestamp);
 
-        // R1 is a retry or a repeat delivery, so there is nothing to write.
-        if (result.rule() != CreditResult.Rule.R1) {
-            curves.applyPing(ping.videoId(), ping.viewerId(), result.seconds(), result.newRecord());
+        if (result.rule() == CreditResult.Rule.R1) {
+            // A retry or a repeat delivery changes nothing, but its position still moves forward.
+            curves.saveOffset(record.partition(), record.offset());
+        } else {
+            curves.applyPing(ping.videoId(), ping.viewerId(), result.seconds(), result.newRecord(),
+                    record.partition(), record.offset());
         }
 
         pingsByRule.get(result.rule()).increment();

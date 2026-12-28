@@ -16,15 +16,21 @@ import java.util.Map;
  * Reads and writes the ping counts. Each video's curve is a hash at {@code curve:<videoId>}, with the second as
  * the field and the watched count as the value.
  *
- * <p>One ping's increments and its viewer record are written in one Redis transaction, so after
- * a failure either both changed or neither did. That is what lets rule R1 ignore a retried ping
- * safely (FR-3).
+ * <p>One ping's increments, its viewer record, and the position of the ping in its Kafka partition
+ * are written in one Redis transaction, so after a failure either all of them changed or none did.
  */
 @Component
 public class RedisCurveStore {
 
     /** A set of the video ids whose curve changed since the last flush to PostgreSQL. */
     public static final String DIRTY_KEY = "dirty";
+
+    /**
+     * A hash with one field per Kafka partition: field = the partition number as text ("0" to "11"),
+     * value = the position (Kafka calls it the offset) of the last ping of that partition whose
+     * effects are in Redis. Example: {"0": "48210", "1": "47995", ...}.
+     */
+    public static final String OFFSETS_KEY = "offsets";
 
     private final StringRedisTemplate redis;
     private final Duration curveTtl;
@@ -63,12 +69,16 @@ public class RedisCurveStore {
     }
 
     /**
-     * Adds 1 to each credited second and saves the viewer's new record, all in one transaction.
+     * Adds 1 to each credited second, saves the viewer's new record, and saves the ping's position
+     * in its partition, all in one transaction.
      *
-     * @param seconds the seconds to credit; empty for rules R2 and R4
-     * @param record  the viewer record to save
+     * @param seconds   the seconds to credit; empty for rules R2 and R4
+     * @param record    the viewer record to save
+     * @param partition the Kafka partition the ping came from (0 to 11)
+     * @param offset    the ping's position in that partition
      */
-    public void applyPing(String videoId, String viewerId, List<Integer> seconds, ViewerRecord record) {
+    public void applyPing(String videoId, String viewerId, List<Integer> seconds, ViewerRecord record,
+                          int partition, long offset) {
         // A SessionCallback keeps every command on one connection, which a transaction requires.
         redis.execute(new SessionCallback<List<Object>>() {
             @Override
@@ -76,15 +86,29 @@ public class RedisCurveStore {
             public <K, V> List<Object> execute(RedisOperations<K, V> operations) throws DataAccessException {
                 RedisOperations<String, String> ops = (RedisOperations<String, String>) operations;
                 ops.multi();
-                queueCommands(ops, videoId, viewerId, seconds, record);
+                queueCommands(ops, videoId, viewerId, seconds, record, partition, offset);
                 return ops.exec();
             }
         });
     }
 
+    /**
+     * Saves only the ping's position in its partition. The worker calls this for a ping that rule R1
+     * ignores: such a ping changes no count and no viewer record, but it has still been processed,
+     * so the saved position must move past it.
+     *
+     * @param partition the Kafka partition the ping came from (0 to 11)
+     * @param offset    the ping's position in that partition
+     */
+    public void saveOffset(int partition, long offset) {
+        // One command, so Redis runs it whole without a transaction. Saved as given, without
+        // adding 1: recovery adds 1 itself to find the first ping to read again.
+        redis.opsForHash().put(OFFSETS_KEY, String.valueOf(partition), String.valueOf(offset));
+    }
+
     /** Queues the ping's commands inside an open transaction. Nothing runs until EXEC. */
     private void queueCommands(RedisOperations<String, String> ops, String videoId, String viewerId,
-                               List<Integer> seconds, ViewerRecord record) {
+                               List<Integer> seconds, ViewerRecord record, int partition, long offset) {
         String curveKey = curveKey(videoId);
         for (int second : seconds) {
             ops.opsForHash().increment(curveKey, String.valueOf(second), 1);
@@ -104,5 +128,9 @@ public class RedisCurveStore {
             ops.expire(curveKey, curveTtl);
             ops.opsForSet().add(DIRTY_KEY, videoId);
         }
+
+        // Every processed ping moves the saved position, credited or not. Queued in the same
+        // transaction, so the counts and the position always describe the same pings (D-014).
+        ops.opsForHash().put(OFFSETS_KEY, String.valueOf(partition), String.valueOf(offset));
     }
 }

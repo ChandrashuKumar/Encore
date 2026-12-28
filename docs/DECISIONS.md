@@ -225,11 +225,34 @@ The spread is 12, equal to the partition count. Each message still carries the k
 
 **Context.** Redis is memory-only and will eventually drop old videos. The curve for a video must survive restarts and remain available for the life of the video. Supports NFR-7 and FR-11.
 
-**Decision.** Every 10 seconds, a flush job copies the counters of every video that changed since the last flush from Redis into a PostgreSQL table with one row per (video, second), and records in a checkpoint table the Kafka offset per partition up to which the counts are fully reflected.
+**Decision.** Every 10 seconds, a copy job (the class `FlushJob`) copies the counts of every video that changed since the last copy from Redis into the PostgreSQL table `curve`, which has one row per (video, second). In the same PostgreSQL transaction it writes into the table `flush_checkpoint`, for each Kafka partition, the position of the last ping whose effects are included in those counts. Kafka calls a ping's position in its partition its offset.
 
-**Why.** The flush turns a stream of hundreds of thousands of increments per second into a batch of upserts every 10 seconds, which PostgreSQL handles comfortably. The checkpoint ties the durable state to a precise position in the log, which is what makes recovery exact (D-015). The read path can serve any video from PostgreSQL when Redis does not have it.
+The counts and the positions must describe exactly the same pings. This is done in four steps (revised on 2026-12-23; see "Why the copy is built this way" below):
 
-**Alternatives considered.** Writing through to PostgreSQL on every increment was considered and set aside because it reintroduces the database bottleneck that D-003 removed. Running with Redis persistence alone and no PostgreSQL was considered and set aside because Redis would then have to hold every video forever and a single Redis failure would be the only line of defence.
+1. **The worker saves its position in Redis, together with the counts.** Redis has a hash `offsets` with one field per partition. In the same Redis transaction that adds a ping's counts and saves its viewer record, the worker sets the ping's partition field to the ping's position.
+2. **The copy job reads everything in one uninterruptible step.** It runs one Lua script in Redis (`src/main/resources/redis/read-for-copy.lua`). Redis runs commands one at a time on a single thread, and runs a whole script as one command, so the worker cannot change anything while the script runs. The script:
+   - puts every video id from the set `dirty` (videos changed since the last copy) and from the set `dirty:copying` (videos left over from a copy that failed) into `dirty:copying`;
+   - deletes `dirty`, so the worker's next changes start a new list;
+   - reads the counts of every video in `dirty:copying`;
+   - reads the `offsets` hash.
+3. **PostgreSQL saves it all in one transaction.** The counts of every video and the position of every partition are written in a single PostgreSQL transaction, so after a failure either all of it was saved or none of it was.
+4. **The copy job deletes `dirty:copying`, only after PostgreSQL has confirmed the save.** If the save fails, `dirty:copying` stays in Redis, and step 2 of the next run adds its videos back into the list it copies.
+
+After a Redis loss, recovery (D-015) starts reading each partition at the saved position plus 1.
+
+**Why.** The copy turns a stream of hundreds of thousands of increments per second into one batch of writes every 10 seconds, which PostgreSQL handles comfortably. The saved positions tie the copy in PostgreSQL to an exact point in Kafka, which is what makes recovery exact (D-015). The read path can serve any video from PostgreSQL when Redis does not have it.
+
+**Why the copy is built this way.** The original design had the copy job ask Kafka for the worker's positions, then read the counts from Redis, then write the counts with one PostgreSQL transaction per video, then write the positions, then remove the copied ids from `dirty`. Each part of that order had a fault. Take partition 3, and pings that all credit second 20 of `vid-1`:
+
+- *Positions and counts read at different moments.* The copy job reads position 1000 from Kafka. The worker then processes pings 1001 to 1050, so the count goes from 100 to 150. The copy job then reads the count, 150, and saves "150, up to position 1000". After a Redis loss, recovery loads 150 from PostgreSQL and processes pings 1001 to 1050 again, giving 200 instead of 150. Reading the count first and the position second fails the other way: the position covers pings whose credits are not in the saved count, and recovery skips them. Only reading both at the same instant is correct, which step 1 and step 2 do.
+- *Counts saved in several transactions.* If the copy job stopped after saving some videos but before saving the positions, PostgreSQL would hold counts newer than its positions, with the same double counting after a Redis loss. Step 3 prevents it.
+- *Ids removed from `dirty` at the end.* The copy job reads `vid-1` at 150. The worker credits it 10 more times (160) and adds `vid-1` to `dirty`, where it already is. The copy job saves 150 and removes `vid-1` from `dirty`. Redis now has 160, PostgreSQL 150, and `dirty` is empty, so if `vid-1` gets no more pings, PostgreSQL stays at 150 for good. Moving the ids to `dirty:copying` in step 2 lets the worker's later changes go into a new `dirty`, which the next run copies.
+
+**Alternatives considered.** Writing to PostgreSQL on every increment was considered and set aside because it brings back the database bottleneck that D-003 removed. Running with Redis's own saving to disk alone and no PostgreSQL was considered and set aside because Redis would then have to hold every video forever and a single Redis failure would be the only line of defence.
+
+For the read in step 2: reading with separate Redis commands was set aside because the worker can run between any two of them. A Redis transaction (`MULTI`/`EXEC`) was set aside because no command in it returns its answer until the end, so it cannot read `dirty` and then use the answer to read those videos' counts. Doing it in two steps (read `dirty`, then read the counts and `offsets` in one transaction) was set aside because a video changed between the two steps is missing from the copy while `offsets` already includes its pings, so after a Redis loss those pings are never counted. Redis's `WATCH`, which cancels a transaction when a key it watches has changed, was set aside because during a premiere the worker changes `offsets` hundreds of times a second, so almost every attempt would be cancelled.
+
+**Consequences.** Every processed ping writes one more field in Redis, and a ping that rule R1 ignores now costs one Redis command instead of none. While the script runs, every other Redis command waits, including the worker's; reading a 3-hour video's 10,800 counts takes Redis a few milliseconds, once every 10 seconds, and the Phase 4 load tests measure whether that matters. One PostgreSQL transaction per copy holds every changed second of every changed video, about 10,800 rows for one 3-hour premiere video.
 
 ---
 
@@ -237,7 +260,7 @@ The spread is 12, equal to the partition count. Each message still carries the k
 
 **Context.** If Redis loses its data, every increment since the last flush is gone from the live counters, while the log still holds every ping. Supports FR-12.
 
-**Decision.** When the worker starts and finds Redis empty, it loads each video's counters from PostgreSQL on first touch, reads the checkpoint table, and resets each partition's Kafka position to the recorded offset. It then re-processes every ping from that offset onward.
+**Decision.** When the worker starts and finds Redis empty, it loads each video's counters from PostgreSQL on first touch, reads the checkpoint table, and resets each partition's Kafka position to the recorded offset plus 1, because the recorded offset is the last ping already included in PostgreSQL (D-014). It then re-processes every ping from there onward.
 
 **Why.** Every ping after the checkpoint had its effect only in Redis, which is now gone, so re-processing those pings adds each effect exactly once. Every ping before the checkpoint is already reflected in PostgreSQL. The result converges to the exact log with no operator judgement involved.
 
