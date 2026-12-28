@@ -4,11 +4,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Writes into the PostgreSQL table {@code flush_checkpoint}, for each Kafka partition, the position
+ * Reads and writes the PostgreSQL table {@code flush_checkpoint}: for each Kafka partition, the position
  * of the last ping whose effects are included in the {@code curve} table (D-014). The table holds at
  * most one row per partition; each write replaces that partition's row.
  *
@@ -23,6 +24,27 @@ public class PostgresCheckpointStore {
 
     public PostgresCheckpointStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /**
+     * Reads every row of {@code flush_checkpoint}. Called once, when the app starts, by
+     * {@code RecoveryOnStartup} (D-015).
+     *
+     * @return for each partition that has a row, the saved position, for example {3 -> 1000, 10 -> 5};
+     *         an empty map when the table has no rows
+     */
+    public Map<Integer, Long> readOffsets() {
+        // The table has at most 12 rows, one per partition.
+        String sql = "select partition, kafka_offset from flush_checkpoint";
+
+        List<Map.Entry<Integer, Long>> rows = jdbc.query(sql,
+                (rs, rowNum) -> Map.entry(rs.getInt("partition"), rs.getLong("kafka_offset")));
+
+        Map<Integer, Long> offsets = new HashMap<>();
+        for (Map.Entry<Integer, Long> row : rows) {
+            offsets.put(row.getKey(), row.getValue());
+        }
+        return offsets;
     }
 
     /**

@@ -140,6 +140,17 @@ public class RedisCurveStore {
     }
 
     /**
+     * Checks whether the {@code offsets} hash exists in Redis. Called once, when the app starts, by
+     * {@code RecoveryOnStartup} (D-015).
+     *
+     * @return true when the {@code offsets} hash exists; false when Redis has no {@code offsets} hash
+     */
+    public boolean hasOffsets() {
+        // hasKey throws when Redis is down, and then the app does not start.
+        return Boolean.TRUE.equals(redis.hasKey(OFFSETS_KEY));
+    }
+
+    /**
      * Saves only the ping's position in its partition. The worker calls this for a ping that rule R1
      * ignores: such a ping changes no count and no viewer record, but it has still been processed,
      * so the saved position must move past it.
