@@ -60,6 +60,16 @@ management:
     db:
       enabled: false               # PostgreSQL being down must not mark the app unhealthy (FR-11)
 
+resilience4j:
+  circuitbreaker:
+    instances:
+      redis-read:                  # The circuit breaker on the read path's Redis read
+        sliding-window-size: 10    # Judges the last 10 Redis reads
+        minimum-number-of-calls: 10   # Needs 10 reads before judging; the library's default is 100
+        failure-rate-threshold: 50 # Opens when half or more of those reads failed
+        wait-duration-in-open-state: 10s   # While open, reads skip Redis for this long
+        permitted-number-of-calls-in-half-open-state: 2   # Then 2 trial reads decide whether Redis is back
+
 encore:
   rules:
     gap-min: 8                     # Smallest normal gap between pings, in seconds 

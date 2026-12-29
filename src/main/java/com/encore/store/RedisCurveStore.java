@@ -140,6 +140,18 @@ public class RedisCurveStore {
     }
 
     /**
+     * Checks whether the video's {@code loaded:} marker exists, which means the video's curve in Redis
+     * holds the video's full counts (D-015). Called by {@code CurveSnapshotService} before reading the
+     * curve from Redis.
+     *
+     * @return true when {@code loaded:{videoId}} exists
+     */
+    public boolean isLoaded(String videoId) {
+        // hasKey throws when Redis is down, and then CurveSnapshotService reads PostgreSQL instead.
+        return Boolean.TRUE.equals(redis.hasKey(loadedKey(videoId)));
+    }
+
+    /**
      * Checks whether the {@code offsets} hash exists in Redis. Called once, when the app starts, by
      * {@code RecoveryOnStartup} (D-015).
      *

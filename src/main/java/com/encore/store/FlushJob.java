@@ -40,7 +40,7 @@ public class FlushJob {
 
     private final RedisFlushReader reader;
     private final RedisCurveStore redisCurves;
-    private final PostgresCurveStore curveStore;
+    private final PostgresCurveStore postgresCurves;
     private final PostgresCheckpointStore checkpointStore;
     private final TransactionTemplate transactions;
 
@@ -60,12 +60,12 @@ public class FlushJob {
      *                     Boot creates it automatically, because spring-boot-starter-jdbc is present.
      * @param registry     where metrics are registered, so that /actuator/prometheus shows them
      */
-    public FlushJob(RedisFlushReader reader, RedisCurveStore redisCurves, PostgresCurveStore curveStore,
+    public FlushJob(RedisFlushReader reader, RedisCurveStore redisCurves, PostgresCurveStore postgresCurves,
                     PostgresCheckpointStore checkpointStore, TransactionTemplate transactions,
                     MeterRegistry registry) {
         this.reader = reader;
         this.redisCurves = redisCurves;
-        this.curveStore = curveStore;
+        this.postgresCurves = postgresCurves;
         this.checkpointStore = checkpointStore;
         this.transactions = transactions;
         this.duration = Timer.builder("encore.flush.duration").register(registry);
@@ -90,7 +90,7 @@ public class FlushJob {
             // because the loads only read PostgreSQL, and the loads in Redis stay correct even if the
             // rest of this run fails. A new video gets a marker with no counts added.
             for (String videoId : reader.unloadedChangedVideos()) {
-                if (redisCurves.loadCurve(videoId, curveStore.readCurve(videoId))) {
+                if (redisCurves.loadCurve(videoId, postgresCurves.readCurve(videoId))) {
                     log.info("Loaded {} from PostgreSQL", videoId);
                 }
             }
@@ -108,7 +108,7 @@ public class FlushJob {
 
             // Both writes commit together, or neither does.
             transactions.executeWithoutResult(status -> {
-                curveStore.writeCurves(snapshot.curves());
+                postgresCurves.writeCurves(snapshot.curves());
                 checkpointStore.writeOffsets(snapshot.offsets());
             });
 

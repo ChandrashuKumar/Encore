@@ -40,7 +40,7 @@ public class PingWorker implements ConsumerSeekAware {
 
     private final CountingRules rules;
     private final RedisViewerStore viewers;
-    private final RedisCurveStore curves;
+    private final RedisCurveStore redisCurves;
     private final RecoveryOnStartup recovery;
     private final MeterRegistry registry;
 
@@ -50,11 +50,11 @@ public class PingWorker implements ConsumerSeekAware {
     /** The latest lag per partition, in milliseconds (metric {@code encore.worker.lag.seconds}). */
     private final Map<Integer, AtomicLong> lagMillisByPartition = new ConcurrentHashMap<>();
 
-    public PingWorker(CountingRules rules, RedisViewerStore viewers, RedisCurveStore curves,
+    public PingWorker(CountingRules rules, RedisViewerStore viewers, RedisCurveStore redisCurves,
                       RecoveryOnStartup recovery, MeterRegistry registry) {
         this.rules = rules;
         this.viewers = viewers;
-        this.curves = curves;
+        this.redisCurves = redisCurves;
         this.recovery = recovery;
         this.registry = registry;
         for (CreditResult.Rule rule : CreditResult.Rule.values()) {
@@ -83,9 +83,9 @@ public class PingWorker implements ConsumerSeekAware {
 
         if (result.rule() == CreditResult.Rule.R1) {
             // A retry or a repeat delivery changes nothing, but its position still moves forward.
-            curves.saveOffset(record.partition(), record.offset());
+            redisCurves.saveOffset(record.partition(), record.offset());
         } else {
-            curves.applyPing(ping.videoId(), ping.viewerId(), result.seconds(), result.newRecord(),
+            redisCurves.applyPing(ping.videoId(), ping.viewerId(), result.seconds(), result.newRecord(),
                     record.partition(), record.offset());
         }
 

@@ -288,7 +288,7 @@ For the read in step 2: reading with separate Redis commands was set aside becau
 
 **Context.** During a premiere, every player on the video fetches the same curve, and the curve for a 3-hour video has 10,800 values. Supports NFR-3 and FR-11.
 
-**Decision.** The read path builds the curve once per video per instance, holds it in a Caffeine cache for 60 seconds, and serves the same array to every request in that window. The build reads the whole hash from Redis in one command, or the rows from PostgreSQL when Redis does not have the video.
+**Decision.** The read path builds the curve once per video per instance, holds it in a Caffeine cache for 60 seconds, and serves the same array to every request in that window. The build reads the whole hash from Redis in one command, or the rows from PostgreSQL when Redis does not have the video's full counts (the video has no `loaded:{videoId}` marker, D-015) or the Redis read fails. A circuit breaker on the Redis read sends builds straight to PostgreSQL while Redis keeps failing.
 
 **Why.** Thousands of reads per second of a 10,800-field hash would make Redis the read bottleneck. A snapshot costs one Redis read per minute per instance regardless of how many players ask. When Redis is down, the last snapshot keeps serving until it expires, and after that the build falls through to PostgreSQL.
 

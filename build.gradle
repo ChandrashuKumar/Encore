@@ -41,6 +41,9 @@ dependencies {
     implementation 'org.flywaydb:flyway-database-postgresql'
     // The PostgreSQL driver. Only needed while the app runs, not to compile it.
     runtimeOnly 'org.postgresql:postgresql'
+    // The circuit breaker on the read path's Redis read. Spring Boot does not manage this
+    // library's version, so the version is written here.
+    implementation 'io.github.resilience4j:resilience4j-spring-boot3:2.3.0'
     // Publishes every metric at /actuator/prometheus, in the text format Prometheus reads.
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
