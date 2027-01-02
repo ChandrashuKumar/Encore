@@ -60,6 +60,27 @@ tasks.named('bootJar') {
     archiveFileName = 'encore.jar'
 }
 
+// The recount tool (T-3) is a second program in this project, in tools/recount. It uses the app's
+// classes (CountingRules, Ping) and the app's libraries (Kafka, Lettuce, the PostgreSQL driver).
+sourceSets {
+    recount {
+        java { srcDir 'tools/recount' }
+        compileClasspath += sourceSets.main.output + configurations.runtimeClasspath
+        runtimeClasspath += sourceSets.main.output + configurations.runtimeClasspath
+    }
+}
+
+// ./gradlew -q recount runs the recount tool on this machine and prints its report.
+tasks.register('recount', JavaExec) {
+    group = 'verification'
+    description = 'Recounts every ping in Kafka and compares the result with Redis and PostgreSQL.'
+    classpath = sourceSets.recount.runtimeClasspath
+    mainClass = 'com.encore.recount.RecountMain'
+    // The PostgreSQL driver sends the machine's time zone, and PostgreSQL 16 rejects some old
+    // names such as Asia/Calcutta. UTC is accepted everywhere.
+    jvmArgs '-Duser.timezone=UTC'
+}
+
 tasks.named('test') {
     useJUnitPlatform()
     testLogging {
